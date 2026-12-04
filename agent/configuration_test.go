@@ -102,3 +102,21 @@ func TestConfigurationPersistenceBeforeAcknowledgement(t *testing.T) {
 		t.Fatalf("inherited another endpoint's policy: %+v, %v", config, err)
 	}
 }
+
+func TestDefaultCollectionEnablesOnlyTheSixPrimaryMetrics(t *testing.T) {
+	config := configuration{}
+	for _, metric := range []string{"cpu", "memory", "disk", "process", "network", "connections"} {
+		if !config.enabled(metric) {
+			t.Errorf("%s should be enabled by default", metric)
+		}
+	}
+	for _, metric := range []string{"load", "swap", "uptime", "gpu", "temperature"} {
+		if config.enabled(metric) {
+			t.Errorf("%s should be opt-in", metric)
+		}
+	}
+	config.Metrics = map[string]*bool{"gpu": pointer(true), "connections": pointer(false)}
+	if !config.enabled("gpu") || config.enabled("connections") {
+		t.Fatal("explicit configuration should override defaults")
+	}
+}

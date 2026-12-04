@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-var agentVersion = "0.1.5"
+var agentVersion = "0.1.6"
 
 func main() {
 	flags := flag.NewFlagSet("okdog-agent", flag.ExitOnError)

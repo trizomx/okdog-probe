@@ -12,7 +12,7 @@ Use `okdog-agent.sh update` or the management menu to check for a newer official
 
 The updater accepts only stable `agent-vX.Y.Z` releases from this repository. It resolves the release tag to a commit, verifies the SHA-256 digest and Linux executable architecture, and swaps the binary atomically. Release checks use public GitHub endpoints independently of report credentials.
 
-Starting in v0.1.5, Linux Agents also report the visible process count, TCP and UDP sockets in use, and any available GPU or temperature metrics. GPU data comes from Linux DRM telemetry or `nvidia-smi`. These collection switches default to enabled. Older dashboards retain their existing policy controls.
+Starting in v0.1.5, Linux Agents also report the visible process count, TCP and UDP sockets in use, and any available GPU or temperature metrics. GPU data comes from Linux DRM telemetry or `nvidia-smi`. From v0.1.6, CPU, memory, disk, process count, network and TCP/UDP counts are the six default collectors. Load, swap, uptime, GPU and temperature are opt-in through each node’s collection policy. Older dashboards retain their existing policy controls.
 
 Minimal Alpine installations can install prerequisites with `apk add curl ca-certificates flock`. Runit detection also uses `pgrep`.
 

@@ -30,8 +30,15 @@ type configuration struct {
 }
 
 func (config configuration) enabled(metric string) bool {
-	enabled := config.Metrics[metric]
-	return enabled == nil || *enabled
+	if enabled := config.Metrics[metric]; enabled != nil {
+		return *enabled
+	}
+	switch metric {
+	case "cpu", "memory", "disk", "process", "network", "connections":
+		return true
+	default:
+		return false
+	}
 }
 
 func (config configuration) interval(fallback time.Duration) time.Duration {
