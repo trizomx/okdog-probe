@@ -1,7 +1,9 @@
 # OKDog Agent
 
-OKDog Agent collects Linux host metrics and sends them to the OKDog Probe plugin for Halo. In okdog-dash, open **节点 → 安装命令** to generate a command for your server architecture and site.
+OKDog Agent collects Linux host metrics and sends them to the OKDog Probe plugin for Halo. In okdog-dash, open **节点 → 安装命令** and copy the generated command to the target server. The installer detects AMD64 or ARM64, verifies the binary, and enables the `okdog-agent.service` systemd unit.
 
-The Agent uses the configured enrollment secret and a locally persisted UUID. It runs in the foreground by default. The `--once` option sends one sample and exits. Use `--help` to see additional options.
+Run `okdog-agent.sh` on the server to open the management menu. The same menu entry enables or disables file logging. When enabled, the Agent appends to `/opt/okdog-agent/okdog-agent.log`. Check the service with `systemctl status okdog-agent.service`.
 
-Released binaries target Linux AMD64 and ARM64. Build from source using the Go version in `agent/go.mod` with `cd agent && go build -o okdog-agent .`.
+The Agent uses the enrollment secret and a locally persisted UUID. The default report interval is 3 seconds. On Linux systems without systemd, you can run the binary in the foreground. The `--once` option sends one sample and exits. Use `--help` to see additional options.
+
+Build from source using the Go version in `agent/go.mod` with `cd agent && go build -o okdog-agent .`.
