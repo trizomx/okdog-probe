@@ -222,7 +222,7 @@ normalize_uuid() {
 
 read_uuid() {
     [ -f "$1" ] || return 1
-    value=$(awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if (length) print }' < "$1") || return 1
+    value=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' < "$1") || return 1
     normalize_uuid "$value"
 }
 
