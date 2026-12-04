@@ -33,9 +33,15 @@ trap 'rm -rf -- "$download_dir"' 0
 trap 'exit 1' HUP INT TERM
 
 asset_base=https://raw.githubusercontent.com/trizomx/okdog-probe/agent-v0.1.2/downloads
+asset=okdog-agent-linux-$arch
 curl --fail --location --proto '=https' --proto-redir '=https' \
-    "$asset_base/okdog-agent-linux-$arch" -o "$download_dir/okdog-agent"
+    "$asset_base/$asset" -o "$download_dir/okdog-agent"
+curl --fail --location --proto '=https' --proto-redir '=https' \
+    "$asset_base/SHA256SUMS" -o "$download_dir/SHA256SUMS"
+awk -v asset="$asset" '$2 == asset { print $1 "  okdog-agent"; count++ } END { exit count != 1 }' \
+    "$download_dir/SHA256SUMS" > "$download_dir/checksum"
+(cd "$download_dir" && sha256sum -c checksum >/dev/null)
 chmod +x "$download_dir/okdog-agent"
 mv -f -- "$download_dir/okdog-agent" "$binary"
-rmdir -- "$download_dir"
+rm -rf -- "$download_dir"
 exec "$binary" --endpoint "$endpoint" "$@"

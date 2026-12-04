@@ -7,8 +7,7 @@ umask 077
 agent_dir=/opt/okdog-agent
 script_path=$agent_dir/okdog-agent.sh
 command_path=/usr/local/bin/okdog-agent.sh
-service=okdog-agent.service
-unit_path=/etc/systemd/system/$service
+service_name=okdog-agent
 log_path=$agent_dir/okdog-agent.log
 log_flag=$agent_dir/log-enabled
 asset_base=https://raw.githubusercontent.com/trizomx/okdog-probe/agent-v0.1.2/downloads
@@ -27,6 +26,7 @@ usage() {
       [--mount /path] [--interface eth0] [--logs on|off] [--uuid-file PATH]
       [--disable-remote-config]
 接入密钥从标准输入读取。磁盘挂载点和网卡参数可以重复指定。
+支持 systemd、OpenRC 和 runit，安装脚本会自动识别。
 HELP
 }
 
@@ -42,18 +42,179 @@ download() {
         "$asset_base/$1" -o "$2"
 }
 
-check_manager() {
-    command -v systemctl >/dev/null 2>&1 && systemctl show-environment >/dev/null 2>&1 ||
-        fail 'OKDog Agent 需要正在运行的 systemd。'
+detect_manager() {
+    service=$service_name
+    if command -v systemctl >/dev/null 2>&1 && systemctl show-environment >/dev/null 2>&1; then
+        manager=systemd
+        service=$service_name.service
+        unit_path=/etc/systemd/system/$service
+        return
+    fi
+    if command -v rc-service >/dev/null 2>&1 && command -v rc-update >/dev/null 2>&1 &&
+        command -v supervise-daemon >/dev/null 2>&1 &&
+        [ -f /run/openrc/softlevel ]; then
+        manager=openrc
+        unit_path=/etc/init.d/$service
+        return
+    fi
+    if command -v sv >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1 &&
+        pgrep -x runsvdir >/dev/null 2>&1; then
+        for service_root in /var/service /run/runit/service /etc/service; do
+            if [ -d "$service_root" ]; then
+                manager=runit
+                runit_dir=/etc/sv/$service
+                runit_link=$service_root/$service
+                unit_path=$runit_dir/run
+                return
+            fi
+        done
+    fi
+    fail '未找到正在运行的 systemd、OpenRC 或 runit。可使用 install.sh 在前台运行 Agent。'
+}
+
+service_action() (
+    # OpenRC starts a supervisor from this process. Keep the install lock in the caller.
+    exec 9>&-
+    case "$manager:$1" in
+        systemd:status) systemctl --no-pager status "$service" ;;
+        systemd:*) systemctl "$1" "$service" ;;
+        openrc:*) rc-service "$service" "$1" ;;
+        runit:start) sv -w 15 up "$runit_link" ;;
+        runit:stop) sv -w 15 down "$runit_link" ;;
+        runit:restart) sv -w 15 down "$runit_link" && sv -w 15 up "$runit_link" ;;
+        runit:status) sv status "$runit_link" ;;
+    esac
+)
+
+service_running() {
+    case "$manager" in
+        systemd) systemctl is-active --quiet "$service" ;;
+        openrc) rc-service --quiet "$service" status >/dev/null 2>&1 ;;
+        runit) sv status "$runit_link" 2>/dev/null | grep -q '^run:' ;;
+    esac
+}
+
+openrc_autostart() {
+    rc-update show default | awk -v name="$service" '$1 == name { found=1 } END { exit !found }'
+}
+
+write_service_unit() {
+    case "$manager" in
+        systemd)
+            cat <<UNIT
+[Unit]
+Description=OKDog Agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=$agent_dir/run
+Restart=always
+RestartSec=3s
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+            ;;
+        openrc)
+            cat <<UNIT
+#!/sbin/openrc-run
+description="OKDog Agent"
+command="$agent_dir/run"
+supervisor="supervise-daemon"
+respawn_delay=3
+respawn_max=0
+
+depend() {
+    use net
+}
+UNIT
+            ;;
+        runit)
+            printf '%s\n' '#!/bin/sh' "exec $agent_dir/run"
+            ;;
+    esac
+}
+
+enable_service() {
+    case "$manager" in
+        systemd)
+            systemctl daemon-reload
+            systemctl enable "$service"
+            ;;
+        openrc)
+            if ! openrc_autostart; then
+                rc-update add "$service" default
+            fi
+            ;;
+        runit)
+            new_link=false
+            if [ ! -L "$runit_link" ]; then
+                ln -s "$runit_dir" "$runit_link"
+                new_link=true
+            fi
+            attempts=0
+            until sv status "$runit_link" >/dev/null 2>&1; do
+                attempts=$((attempts + 1))
+                [ "$attempts" -lt 15 ] || fail '等待 runit 加载服务超时。'
+                sleep 1
+            done
+            if [ "$new_link" = true ]; then
+                service_action start
+                return
+            fi
+            ;;
+    esac
+    if service_running; then
+        service_action restart
+    else
+        service_action start
+    fi
+}
+
+remove_service_unit() {
+    [ -f "$unit_path" ] || return 0
+    case "$manager" in
+        systemd)
+            systemctl disable --now "$service"
+            rm -f -- "$unit_path"
+            systemctl daemon-reload
+            ;;
+        openrc)
+            service_action stop
+            if openrc_autostart; then
+                rc-update del "$service" default
+            fi
+            rm -f -- "$unit_path"
+            ;;
+        runit)
+            if [ -L "$runit_link" ]; then
+                [ "$(readlink "$runit_link")" = "$runit_dir" ] || fail "$runit_link 指向其他服务。"
+                service_action stop
+                rm -f -- "$runit_link"
+            fi
+            if sv status "$runit_dir" >/dev/null 2>&1; then
+                sv -w 15 exit "$runit_dir"
+            fi
+            rm -f -- "$unit_path"
+            rm -rf -- "$runit_dir/supervise"
+            rmdir -- "$runit_dir" 2>/dev/null || :
+            ;;
+    esac
 }
 
 lock_agent() {
+    command -v flock >/dev/null 2>&1 || fail '需要 flock。请安装发行版提供的 flock 或 util-linux。'
     mkdir -p -- "$agent_dir"
     exec 9>"$agent_dir/.lock"
     flock -x 9
 }
 
 install_agent() {
+    command -v curl >/dev/null 2>&1 || fail '安装需要 curl 和系统 CA 证书。'
     endpoint=
     interval=3s
     logs=
@@ -138,6 +299,13 @@ install_agent() {
     esac
 
     lock_agent
+    if [ "$manager" = runit ]; then
+        if { [ -e "$runit_link" ] || [ -L "$runit_link" ]; } &&
+            [ "$(readlink "$runit_link" || :)" != "$runit_dir" ]; then
+            fail "$runit_link 已被其他服务占用。"
+        fi
+        mkdir -p -m 755 -- "$runit_dir"
+    fi
     staging=$(mktemp -d "$agent_dir/.install.XXXXXX")
     trap 'rm -rf -- "$staging"' 0
     trap 'exit 1' HUP INT TERM
@@ -146,7 +314,7 @@ install_agent() {
     download SHA256SUMS "$staging/SHA256SUMS"
     awk -v asset="$asset" '$2 == asset { print $1 "  " asset; count++ } END { exit count != 1 }' \
         "$staging/SHA256SUMS" > "$staging/checksum" || fail '未找到 Agent 校验值。'
-    (cd "$staging" && sha256sum --check --status checksum) || fail 'Agent 校验失败。'
+    (cd "$staging" && sha256sum -c checksum >/dev/null) || fail 'Agent 校验失败。'
 
     # A migration can import a foreground Agent UUID. Reinstalls preserve the managed UUID.
     if [ -n "$identity" ] && [ ! -f "$agent_dir/uuid" ]; then
@@ -167,24 +335,12 @@ install_agent() {
     chmod 700 "$staging/run" "$staging/$asset"
     unit_tmp=$(mktemp "$unit_path.XXXXXX")
     trap 'rm -rf -- "$staging"; rm -f -- "$unit_tmp"' 0
-    cat > "$unit_tmp" <<UNIT
-[Unit]
-Description=OKDog Agent
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-Type=simple
-ExecStart=$agent_dir/run
-Restart=always
-RestartSec=3s
-UMask=0077
-NoNewPrivileges=true
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-    chmod 644 "$unit_tmp"
+    write_service_unit > "$unit_tmp"
+    if [ "$manager" = systemd ]; then
+        chmod 644 "$unit_tmp"
+    else
+        chmod 755 "$unit_tmp"
+    fi
 
     if { [ -e "$command_path" ] || [ -L "$command_path" ]; } &&
         [ "$(readlink "$command_path" || :)" != "$script_path" ]; then
@@ -202,9 +358,7 @@ UNIT
         off) rm -f -- "$log_flag" ;;
     esac
     mv -f -- "$unit_tmp" "$unit_path"
-    systemctl daemon-reload
-    systemctl enable "$service"
-    systemctl restart "$service"
+    enable_service
     if [ ! -L "$command_path" ]; then
         ln -s "$script_path" "$command_path"
     fi
@@ -225,19 +379,15 @@ toggle_log() {
         touch -- "$log_flag"
         log_message="日志已启用，文件位于 $log_path"
     fi
-    if systemctl is-active --quiet "$service"; then
-        systemctl restart "$service"
+    if service_running; then
+        service_action restart
     fi
     printf '%s\n' "$log_message"
 }
 
 uninstall_agent() {
     lock_agent
-    if [ -f "$unit_path" ]; then
-        systemctl disable --now "$service"
-        rm -f -- "$unit_path"
-        systemctl daemon-reload
-    fi
+    remove_service_unit
     if [ "$(readlink "$command_path" || :)" = "$script_path" ]; then
         rm -f -- "$command_path"
     fi
@@ -264,7 +414,7 @@ menu() {
                 IFS= read -r interval || return 0
                 sh "$0" install --endpoint "$endpoint" --interval "${interval:-3s}" || :
                 ;;
-            2) systemctl --no-pager status "$service" || : ;;
+            2) service_action status || : ;;
             3) sh "$0" start || : ;;
             4) sh "$0" stop || : ;;
             5) sh "$0" restart || : ;;
@@ -295,16 +445,21 @@ if [ "$action" != install ] && [ "$#" -gt 0 ]; then
     fail '此操作无需参数。'
 fi
 
-check_manager
-if [ "$action" != status ] && [ "$action" != menu ] && [ "$(id -u)" -ne 0 ]; then
-    command -v sudo >/dev/null 2>&1 || fail '请以 root 权限执行此操作。'
-    exec sudo -- sh "$0" "$action" "$@"
+if [ "$action" != status ] && [ "$(id -u)" -ne 0 ]; then
+    if command -v sudo >/dev/null 2>&1; then
+        exec sudo -- sh "$0" "$action" "$@"
+    fi
+    if command -v doas >/dev/null 2>&1; then
+        exec doas sh "$0" "$action" "$@"
+    fi
+    fail '请以 root 权限执行此操作。'
 fi
+detect_manager
 case "$action" in
     menu) menu ;;
     install) install_agent "$@" ;;
     uninstall) uninstall_agent ;;
-    start|stop|restart) lock_agent; require_installed; systemctl "$action" "$service" ;;
-    status) systemctl --no-pager status "$service" ;;
+    start|stop|restart) lock_agent; require_installed; service_action "$action" ;;
+    status) require_installed; service_action status ;;
     toggle-log) toggle_log ;;
 esac
