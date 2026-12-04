@@ -14,12 +14,13 @@ import (
 	"time"
 )
 
-var agentVersion = "0.1.2"
+var agentVersion = "0.1.3"
 
 func main() {
 	flags := flag.NewFlagSet("okdog-agent", flag.ExitOnError)
 	endpoint := flags.String("endpoint", os.Getenv("OKDOG_AGENT_ENDPOINT"), "Full URL of the report endpoint")
 	uuidFile := flags.String("uuid-file", os.Getenv("OKDOG_AGENT_UUID_FILE"), "Path to the persistent Agent UUID file")
+	uuid := flags.String("uuid", "", "Agent UUID to use on first install or verify against the existing identity")
 	interval := flags.Duration("interval", 3*time.Second, "Time between samples")
 	localConfigOnly := flags.Bool("disable-remote-config", false, "Use local configuration only")
 	once := flags.Bool("once", false, "Send one sample and exit")
@@ -61,7 +62,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("resolve Agent identity path: %v", err)
 	}
-	client.agentUUID, err = loadAgentUUID(uuidPath)
+	client.agentUUID, err = loadAgentUUID(uuidPath, *uuid)
 	if err != nil {
 		log.Fatalf("load Agent identity: %v", err)
 	}

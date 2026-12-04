@@ -10,7 +10,7 @@ command_path=/usr/local/bin/okdog-agent.sh
 service_name=okdog-agent
 log_path=$agent_dir/okdog-agent.log
 log_flag=$agent_dir/log-enabled
-asset_base=https://raw.githubusercontent.com/trizomx/okdog-probe/agent-v0.1.2/downloads
+asset_base=https://raw.githubusercontent.com/trizomx/okdog-probe/agent-v0.1.3/downloads
 
 fail() {
     printf '%s\n' "$*" >&2
@@ -23,7 +23,7 @@ usage() {
 不带参数时打开管理菜单。
 
 安装：okdog-agent.sh install --endpoint URL [--interval 3s]
-      [--mount /path] [--interface eth0] [--logs on|off] [--uuid-file PATH]
+      [--mount /path] [--interface eth0] [--logs on|off] [--uuid UUID] [--uuid-file PATH]
       [--disable-remote-config]
 接入密钥从标准输入读取。磁盘挂载点和网卡参数可以重复指定。
 支持 systemd、OpenRC 和 runit，安装脚本会自动识别。
@@ -213,12 +213,34 @@ lock_agent() {
     flock -x 9
 }
 
+normalize_uuid() {
+    [ "$#" -eq 1 ] && [ "${#1}" -eq 36 ] &&
+        printf '%s\n' "$1" | grep -Eq '^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$' ||
+        return 1
+    printf '%s' "$1" | tr 'A-F' 'a-f'
+}
+
+read_uuid() {
+    [ -f "$1" ] || return 1
+    value=$(awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if (length) print }' < "$1") || return 1
+    normalize_uuid "$value"
+}
+
+check_existing_uuid() {
+    local_uuid=$(read_uuid "$agent_dir/uuid") || fail '本机 Agent UUID 文件无效。'
+    if [ -n "$requested_uuid" ] && [ "$local_uuid" != "$requested_uuid" ]; then
+        fail "本机已登记 UUID $local_uuid，请使用该节点的安装命令。"
+    fi
+}
+
 install_agent() {
     command -v curl >/dev/null 2>&1 || fail '安装需要 curl 和系统 CA 证书。'
     endpoint=
     interval=3s
     logs=
     identity=
+    requested_uuid=
+    local_uuid=
     agent_args=
     while [ "$#" -gt 0 ]; do
         if [ "$1" = --disable-remote-config ]; then
@@ -231,6 +253,7 @@ install_agent() {
             --endpoint) endpoint=$2 ;;
             --interval) interval=$2 ;;
             --logs) logs=$2 ;;
+            --uuid) requested_uuid=$(normalize_uuid "$2") || fail '请填写有效的 Agent UUID。' ;;
             --uuid-file) identity=$2 ;;
             --mount|--interface)
                 case "$1:$2" in
@@ -299,6 +322,16 @@ install_agent() {
     esac
 
     lock_agent
+    if [ -n "$identity" ]; then
+        imported_uuid=$(read_uuid "$identity") || fail '指定的 Agent UUID 文件无效。'
+        if [ -n "$requested_uuid" ] && [ "$requested_uuid" != "$imported_uuid" ]; then
+            fail '指定的 UUID 与 UUID 文件内容不一致。'
+        fi
+        requested_uuid=$imported_uuid
+    fi
+    if [ -e "$agent_dir/uuid" ] || [ -L "$agent_dir/uuid" ]; then
+        check_existing_uuid
+    fi
     if [ "$manager" = runit ]; then
         if { [ -e "$runit_link" ] || [ -L "$runit_link" ]; } &&
             [ "$(readlink "$runit_link" || :)" != "$runit_dir" ]; then
@@ -316,13 +349,6 @@ install_agent() {
         "$staging/SHA256SUMS" > "$staging/checksum" || fail '未找到 Agent 校验值。'
     (cd "$staging" && sha256sum -c checksum >/dev/null) || fail 'Agent 校验失败。'
 
-    # A migration can import a foreground Agent UUID. Reinstalls preserve the managed UUID.
-    if [ -n "$identity" ] && [ ! -f "$agent_dir/uuid" ]; then
-        uuid=$(cat -- "$identity")
-        printf '%s\n' "$uuid" | grep -Eq '^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$' ||
-            fail 'Agent UUID 文件无效。'
-        printf '%s\n' "$uuid" > "$staging/uuid"
-    fi
     {
         printf '%s\n' '#!/bin/sh' 'set -eu'
         printf "if [ -f %s ]; then exec >>%s 2>&1; else exec >/dev/null 2>&1; fi\n" \
@@ -347,12 +373,16 @@ install_agent() {
         fail "$command_path 已存在，请移开该文件后再安装。"
     fi
     install -m 755 -- "$(readlink -f "$0")" "$staging/okdog-agent.sh"
+    if [ -n "$requested_uuid" ] && [ -z "$local_uuid" ]; then
+        printf '%s\n' "$requested_uuid" > "$staging/uuid"
+        # A concurrent Agent can create this file. Accept the same identity and preserve any other.
+        if ! ln -T -- "$staging/uuid" "$agent_dir/uuid" 2>/dev/null; then
+            check_existing_uuid
+        fi
+    fi
     mv -f -- "$staging/okdog-agent.sh" "$script_path"
     mv -f -- "$staging/run" "$agent_dir/run"
     mv -f -- "$staging/$asset" "$agent_dir/okdog-agent"
-    if [ -f "$staging/uuid" ]; then
-        mv -f -- "$staging/uuid" "$agent_dir/uuid"
-    fi
     case "$logs" in
         on) touch -- "$log_flag" ;;
         off) rm -f -- "$log_flag" ;;
@@ -402,7 +432,7 @@ menu() {
         if [ -f "$log_flag" ]; then
             log_label=关闭日志
         fi
-        printf '\n%s\n' 'OKDog Agent 管理' '1. 安装' '2. 查看状态' '3. 启动' \
+        printf '%s\n' 'OKDog Agent 管理' '1. 安装' '2. 查看状态' '3. 启动' \
             '4. 停止' '5. 重启' '6. 卸载' "7. $log_label" '0. 退出'
         printf '选择操作：'
         IFS= read -r choice || return 0
