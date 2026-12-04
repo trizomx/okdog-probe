@@ -16,27 +16,29 @@ import (
 )
 
 type report struct {
-	SampleID                    string     `json:"sample_id"`
-	SampledAt                   time.Time  `json:"sampled_at"`
-	BootTime                    *time.Time `json:"boot_time"`
-	UptimeSeconds               *uint64    `json:"uptime_seconds"`
-	CPUUsagePct                 *float64   `json:"cpu_usage_pct"`
-	Load1                       *float64   `json:"load_1"`
-	Load5                       *float64   `json:"load_5"`
-	Load15                      *float64   `json:"load_15"`
-	MemoryTotalBytes            *uint64    `json:"memory_total_bytes"`
-	MemoryUsedBytes             *uint64    `json:"memory_used_bytes"`
-	SwapTotalBytes              *uint64    `json:"swap_total_bytes"`
-	SwapUsedBytes               *uint64    `json:"swap_used_bytes"`
-	Disks                       []diskInfo `json:"disks"`
-	NetworkRXBytesTotal         *uint64    `json:"network_rx_bytes_total"`
-	NetworkTXBytesTotal         *uint64    `json:"network_tx_bytes_total"`
-	NetworkRXBytesPerSecond     *float64   `json:"network_rx_bytes_per_second"`
-	NetworkTXBytesPerSecond     *float64   `json:"network_tx_bytes_per_second"`
-	ConfigurationProtocol       int        `json:"configuration_protocol,omitempty"`
-	ReportIntervalSeconds       int64      `json:"report_interval_seconds"`
-	AppliedConfigurationVersion uint64     `json:"applied_configuration_version"`
-	Host                        *hostInfo  `json:"host,omitempty"`
+	SampleID                    string        `json:"sample_id"`
+	SampledAt                   time.Time     `json:"sampled_at"`
+	BootTime                    *time.Time    `json:"boot_time"`
+	UptimeSeconds               *uint64       `json:"uptime_seconds"`
+	CPUUsagePct                 *float64      `json:"cpu_usage_pct"`
+	Load1                       *float64      `json:"load_1"`
+	Load5                       *float64      `json:"load_5"`
+	Load15                      *float64      `json:"load_15"`
+	MemoryTotalBytes            *uint64       `json:"memory_total_bytes"`
+	MemoryUsedBytes             *uint64       `json:"memory_used_bytes"`
+	SwapTotalBytes              *uint64       `json:"swap_total_bytes"`
+	SwapUsedBytes               *uint64       `json:"swap_used_bytes"`
+	Disks                       []diskInfo    `json:"disks"`
+	NetworkRXBytesTotal         *uint64       `json:"network_rx_bytes_total"`
+	NetworkTXBytesTotal         *uint64       `json:"network_tx_bytes_total"`
+	NetworkRXBytesPerSecond     *float64      `json:"network_rx_bytes_per_second"`
+	NetworkTXBytesPerSecond     *float64      `json:"network_tx_bytes_per_second"`
+	ConfigurationProtocol       int           `json:"configuration_protocol,omitempty"`
+	ReportIntervalSeconds       int64         `json:"report_interval_seconds"`
+	AppliedConfigurationVersion uint64        `json:"applied_configuration_version"`
+	ManagedUpdates              bool          `json:"managed_updates,omitempty"`
+	UpdateResult                *updateResult `json:"update_result,omitempty"`
+	Host                        *hostInfo     `json:"host,omitempty"`
 }
 
 type hostInfo struct {

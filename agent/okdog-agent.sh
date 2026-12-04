@@ -10,7 +10,7 @@ command_path=/usr/local/bin/okdog-agent.sh
 service_name=okdog-agent
 log_path=$agent_dir/okdog-agent.log
 log_flag=$agent_dir/log-enabled
-asset_base=https://raw.githubusercontent.com/trizomx/okdog-probe/agent-v0.1.3/downloads
+asset_base=https://raw.githubusercontent.com/trizomx/okdog-probe/agent-v0.1.4/downloads
 
 fail() {
     printf '%s\n' "$*" >&2
@@ -19,7 +19,7 @@ fail() {
 
 usage() {
     cat <<'HELP'
-用法：okdog-agent.sh [install|start|stop|restart|status|uninstall|toggle-log]
+用法：okdog-agent.sh [install|start|stop|restart|status|update|uninstall|toggle-log]
 不带参数时打开管理菜单。
 
 安装：okdog-agent.sh install --endpoint URL [--interval 3s]
@@ -354,7 +354,7 @@ install_agent() {
         printf "if [ -f %s ]; then exec >>%s 2>&1; else exec >/dev/null 2>&1; fi\n" \
             "$(quote "$log_flag")" "$(quote "$log_path")"
         printf 'export OKDOG_AGENT_TOKEN=%s\n' "$(quote "$token")"
-        printf 'exec %s --endpoint %s --uuid-file %s --interval %s%s\n' \
+        printf 'exec %s --managed-updates --endpoint %s --uuid-file %s --interval %s%s\n' \
             "$(quote "$agent_dir/okdog-agent")" "$(quote "$endpoint")" \
             "$(quote "$agent_dir/uuid")" "$(quote "$interval")" "$agent_args"
     } > "$staging/run"
@@ -415,6 +415,22 @@ toggle_log() {
     printf '%s\n' "$log_message"
 }
 
+update_agent() {
+    lock_agent
+    require_installed
+    status=0
+    "$agent_dir/okdog-agent" --update || status=$?
+    case "$status" in
+        0) ;;
+        42)
+            if service_running; then
+                service_action restart
+            fi
+            ;;
+        *) return "$status" ;;
+    esac
+}
+
 uninstall_agent() {
     lock_agent
     remove_service_unit
@@ -422,7 +438,7 @@ uninstall_agent() {
         rm -f -- "$command_path"
     fi
     rm -f -- "$agent_dir/okdog-agent" "$agent_dir/run" "$script_path" "$log_flag" \
-        "$agent_dir/uuid.policy.json" "$agent_dir/uuid.policy.json.lock"
+        "$agent_dir/uuid.policy.json" "$agent_dir/uuid.policy.json.lock" "$agent_dir/uuid.policy.json.update"
     printf '已卸载 %s。保留节点 UUID 和已有日志供重装或排查使用。\n' "$service"
 }
 
@@ -433,7 +449,7 @@ menu() {
             log_label=关闭日志
         fi
         printf '%s\n' 'OKDog Agent 管理' '1. 安装' '2. 查看状态' '3. 启动' \
-            '4. 停止' '5. 重启' '6. 卸载' "7. $log_label" '0. 退出'
+            '4. 停止' '5. 重启' '6. 卸载' "7. $log_label" '8. 更新 Agent' '0. 退出'
         printf '选择操作：'
         IFS= read -r choice || return 0
         case "$choice" in
@@ -456,6 +472,7 @@ menu() {
                 esac
                 ;;
             7) sh "$0" toggle-log || : ;;
+            8) sh "$0" update || : ;;
             0) return 0 ;;
             *) printf '%s\n' '请选择菜单中的编号。' ;;
         esac
@@ -468,7 +485,7 @@ if [ "$#" -gt 0 ]; then
 fi
 case "$action" in
     -h|--help|help) usage; exit 0 ;;
-    menu|install|uninstall|start|stop|restart|status|toggle-log) ;;
+    menu|install|uninstall|start|stop|restart|status|toggle-log|update) ;;
     *) usage >&2; exit 1 ;;
 esac
 if [ "$action" != install ] && [ "$#" -gt 0 ]; then
@@ -492,4 +509,5 @@ case "$action" in
     start|stop|restart) lock_agent; require_installed; service_action "$action" ;;
     status) require_installed; service_action status ;;
     toggle-log) toggle_log ;;
+    update) update_agent ;;
 esac

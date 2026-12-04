@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	configurationProtocol    = 1
+	configurationProtocol    = 2
 	maxConfigurationVersion  = 1<<53 - 1
 	maxRemoteIntervalSeconds = 60
 	maxResponseBytes         = 16 * 1024
@@ -23,6 +23,8 @@ const (
 type configuration struct {
 	Version               uint64           `json:"version"`
 	Metrics               map[string]*bool `json:"metrics"`
+	AutoUpdate            bool             `json:"auto_update,omitempty"`
+	UpdateRequestVersion  uint64           `json:"update_request_version,omitempty"`
 	ReportIntervalSeconds *int             `json:"report_interval_seconds,omitempty"`
 }
 
@@ -39,7 +41,7 @@ func (config configuration) interval(fallback time.Duration) time.Duration {
 }
 
 func (config configuration) valid() bool {
-	if config.Version == 0 || config.Version > maxConfigurationVersion {
+	if config.Version == 0 || config.Version > maxConfigurationVersion || config.UpdateRequestVersion > config.Version {
 		return false
 	}
 	if seconds := config.ReportIntervalSeconds; seconds != nil && (*seconds < 1 || *seconds > maxRemoteIntervalSeconds) {
@@ -130,7 +132,11 @@ func (store *policyStore) save(config configuration) error {
 	if err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(store.path))
+	return writePrivateJSON(store.path, storedConfiguration{store.binding, configJSON})
+}
+
+func writePrivateJSON(path string, value any) error {
+	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
@@ -140,7 +146,7 @@ func (store *policyStore) save(config configuration) error {
 		return err
 	}
 	defer os.Remove(draft.Name())
-	writeErr := json.NewEncoder(draft).Encode(storedConfiguration{store.binding, configJSON})
+	writeErr := json.NewEncoder(draft).Encode(value)
 	if writeErr == nil {
 		writeErr = draft.Sync()
 	}
@@ -150,7 +156,7 @@ func (store *policyStore) save(config configuration) error {
 	if writeErr != nil {
 		return writeErr
 	}
-	if err := os.Rename(draft.Name(), store.path); err != nil {
+	if err := os.Rename(draft.Name(), path); err != nil {
 		return err
 	}
 	return dir.Sync()

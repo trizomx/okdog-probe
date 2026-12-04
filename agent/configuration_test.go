@@ -57,7 +57,7 @@ func TestConfigurationPersistenceBeforeAcknowledgement(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer store.lock.Close()
-		if err := run(context.Background(), c, client, 3*time.Second, true, store); err != nil {
+		if err := run(context.Background(), c, client, 3*time.Second, true, store, nil); err != nil {
 			t.Fatal(err)
 		}
 		return <-reports

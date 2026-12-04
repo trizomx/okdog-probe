@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-var agentVersion = "0.1.3"
+var agentVersion = "0.1.4"
 
 func main() {
 	flags := flag.NewFlagSet("okdog-agent", flag.ExitOnError)
@@ -23,6 +23,8 @@ func main() {
 	uuid := flags.String("uuid", "", "Agent UUID to use on first install or verify against the existing identity")
 	interval := flags.Duration("interval", 3*time.Second, "Time between samples")
 	localConfigOnly := flags.Bool("disable-remote-config", false, "Use local configuration only")
+	managedUpdates := flags.Bool("managed-updates", false, "Enable safe GitHub updates under a service supervisor")
+	update := flags.Bool("update", false, "Update this binary from the trusted GitHub release")
 	once := flags.Bool("once", false, "Send one sample and exit")
 	version := flags.Bool("version", false, "Print the Agent version and exit")
 
@@ -46,6 +48,21 @@ func main() {
 
 	if *version {
 		fmt.Println(agentVersion)
+		return
+	}
+	if *update {
+		target, err := updateAgent(context.Background())
+		if target != "" {
+			if err != nil {
+				log.Print(err)
+			}
+			fmt.Println("Updated OKDog Agent to " + target)
+			os.Exit(updatedExitCode)
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("OKDog Agent is up to date")
 		return
 	}
 	if *interval <= 0 || flags.NArg() != 0 {
@@ -83,12 +100,16 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	collector := &collector{mounts: mounts, interfaces: interfaces}
-	if err := run(ctx, collector, client, *interval, *once, policy); err != nil {
+	var updater *managedUpdater
+	if *managedUpdates && !*once && policy != nil {
+		updater = newManagedUpdater(policy)
+	}
+	if err := run(ctx, collector, client, *interval, *once, policy, updater); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, collector *collector, client *reporter, localInterval time.Duration, once bool, policy *policyStore) error {
+func run(ctx context.Context, collector *collector, client *reporter, localInterval time.Duration, once bool, policy *policyStore, updater *managedUpdater) error {
 	var config configuration
 	if policy != nil {
 		var err error
@@ -103,7 +124,14 @@ func run(ctx context.Context, collector *collector, client *reporter, localInter
 	var lastHost *hostInfo
 	var lastHostAt time.Time
 	for ctx.Err() == nil {
+		if updater != nil && updater.step(ctx, config) {
+			return nil
+		}
 		report := collector.sample(config)
+		if updater != nil {
+			report.ManagedUpdates = true
+			report.UpdateResult = updater.last
+		}
 		if policy != nil {
 			report.ConfigurationProtocol = configurationProtocol
 		}
