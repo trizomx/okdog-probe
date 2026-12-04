@@ -14,13 +14,13 @@ import (
 	"time"
 )
 
-var agentVersion = "0.1.0"
+var agentVersion = "0.1.1"
 
 func main() {
 	flags := flag.NewFlagSet("okdog-agent", flag.ExitOnError)
 	endpoint := flags.String("endpoint", os.Getenv("OKDOG_AGENT_ENDPOINT"), "Full URL of the report endpoint")
 	uuidFile := flags.String("uuid-file", os.Getenv("OKDOG_AGENT_UUID_FILE"), "Path to the persistent Agent UUID file")
-	interval := flags.Duration("interval", 30*time.Second, "Time between samples")
+	interval := flags.Duration("interval", 3*time.Second, "Time between samples")
 	once := flags.Bool("once", false, "Send one sample and exit")
 	version := flags.Bool("version", false, "Print the Agent version and exit")
 

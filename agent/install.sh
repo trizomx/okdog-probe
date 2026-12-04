@@ -32,7 +32,7 @@ download_dir=$(mktemp -d './.okdog-agent.XXXXXX')
 trap 'rm -rf -- "$download_dir"' 0
 trap 'exit 1' HUP INT TERM
 
-asset_base=https://raw.githubusercontent.com/trizomx/okdog-probe/cde5ecfe0317a782fe2bb6b2be1edf9806e08f06/downloads
+asset_base=https://raw.githubusercontent.com/trizomx/okdog-probe/agent-v0.1.1/downloads
 curl --fail --location --proto '=https' --proto-redir '=https' \
     "$asset_base/okdog-agent-linux-$arch" -o "$download_dir/okdog-agent"
 chmod +x "$download_dir/okdog-agent"
