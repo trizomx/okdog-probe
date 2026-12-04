@@ -19,15 +19,18 @@ func newUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
 
-func loadAgentUUID(path string) (string, error) {
-	if path == "" {
-		configDir, err := os.UserConfigDir()
-		if err != nil {
-			return "", fmt.Errorf("find Agent configuration directory: %w", err)
-		}
-		path = filepath.Join(configDir, "okdog-agent", "uuid")
+func agentUUIDPath(path string) (string, error) {
+	if path != "" {
+		return filepath.Abs(path)
 	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("find Agent configuration directory: %w", err)
+	}
+	return filepath.Join(dir, "okdog-agent", "uuid"), nil
+}
 
+func loadAgentUUID(path string) (string, error) {
 	id, err := readAgentUUID(path)
 	if !os.IsNotExist(err) {
 		return id, err

@@ -6,4 +6,6 @@ Run `okdog-agent.sh` on the server to open the management menu. The same menu en
 
 The Agent uses the enrollment secret and a locally persisted UUID. The default report interval is 3 seconds. On Linux systems without systemd, you can run the binary in the foreground. The `--once` option sends one sample and exits. Use `--help` to see additional options.
 
+Collection policy is received in the authenticated report response. The Agent validates the allowed metrics and a remote report interval of 1–60 seconds. It saves the policy locally before acknowledging the version, so a restart can resume it. Set `--disable-remote-config` locally to use only local settings.
+
 Build from source using the Go version in `agent/go.mod` with `cd agent && go build -o okdog-agent .`.

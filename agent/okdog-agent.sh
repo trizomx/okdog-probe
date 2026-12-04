@@ -11,7 +11,7 @@ service=okdog-agent.service
 unit_path=/etc/systemd/system/$service
 log_path=$agent_dir/okdog-agent.log
 log_flag=$agent_dir/log-enabled
-asset_base=https://raw.githubusercontent.com/trizomx/okdog-probe/agent-v0.1.1/downloads
+asset_base=https://raw.githubusercontent.com/trizomx/okdog-probe/agent-v0.1.2/downloads
 
 fail() {
     printf '%s\n' "$*" >&2
@@ -25,6 +25,7 @@ usage() {
 
 安装：okdog-agent.sh install --endpoint URL [--interval 3s]
       [--mount /path] [--interface eth0] [--logs on|off] [--uuid-file PATH]
+      [--disable-remote-config]
 接入密钥从标准输入读取。磁盘挂载点和网卡参数可以重复指定。
 HELP
 }
@@ -59,6 +60,11 @@ install_agent() {
     identity=
     agent_args=
     while [ "$#" -gt 0 ]; do
+        if [ "$1" = --disable-remote-config ]; then
+            agent_args="$agent_args --disable-remote-config"
+            shift
+            continue
+        fi
         [ "$#" -ge 2 ] || fail "缺少 $1 的参数。"
         case "$1" in
             --endpoint) endpoint=$2 ;;
@@ -235,7 +241,8 @@ uninstall_agent() {
     if [ "$(readlink "$command_path" || :)" = "$script_path" ]; then
         rm -f -- "$command_path"
     fi
-    rm -f -- "$agent_dir/okdog-agent" "$agent_dir/run" "$script_path" "$log_flag"
+    rm -f -- "$agent_dir/okdog-agent" "$agent_dir/run" "$script_path" "$log_flag" \
+        "$agent_dir/uuid.policy.json" "$agent_dir/uuid.policy.json.lock"
     printf '已卸载 %s。保留节点 UUID 和已有日志供重装或排查使用。\n' "$service"
 }
 

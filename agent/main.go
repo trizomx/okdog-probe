@@ -14,13 +14,14 @@ import (
 	"time"
 )
 
-var agentVersion = "0.1.1"
+var agentVersion = "0.1.2"
 
 func main() {
 	flags := flag.NewFlagSet("okdog-agent", flag.ExitOnError)
 	endpoint := flags.String("endpoint", os.Getenv("OKDOG_AGENT_ENDPOINT"), "Full URL of the report endpoint")
 	uuidFile := flags.String("uuid-file", os.Getenv("OKDOG_AGENT_UUID_FILE"), "Path to the persistent Agent UUID file")
 	interval := flags.Duration("interval", 3*time.Second, "Time between samples")
+	localConfigOnly := flags.Bool("disable-remote-config", false, "Use local configuration only")
 	once := flags.Bool("once", false, "Send one sample and exit")
 	version := flags.Bool("version", false, "Print the Agent version and exit")
 
@@ -56,29 +57,58 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	client.agentUUID, err = loadAgentUUID(*uuidFile)
+	uuidPath, err := agentUUIDPath(*uuidFile)
+	if err != nil {
+		log.Fatalf("resolve Agent identity path: %v", err)
+	}
+	client.agentUUID, err = loadAgentUUID(uuidPath)
 	if err != nil {
 		log.Fatalf("load Agent identity: %v", err)
+	}
+
+	var policy *policyStore
+	if !*localConfigOnly {
+		policy, err = openPolicyStore(uuidPath, client.url, client.agentUUID)
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			log.Fatal("another Agent is already using this UUID file")
+		}
+		if err != nil {
+			log.Printf("using local settings because the policy store is unavailable: %v", err)
+		} else {
+			defer policy.lock.Close()
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	collector := &collector{mounts: mounts, interfaces: interfaces}
-	if err := run(ctx, collector, client, *interval, *once); err != nil {
+	if err := run(ctx, collector, client, *interval, *once, policy); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, collector *collector, client *reporter, interval time.Duration, once bool) error {
+func run(ctx context.Context, collector *collector, client *reporter, localInterval time.Duration, once bool, policy *policyStore) error {
+	var config configuration
+	if policy != nil {
+		var err error
+		if config, err = policy.load(); err != nil {
+			log.Print("using local defaults because the stored collection configuration could not be loaded")
+		}
+	}
+	interval := config.interval(localInterval)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	var lastHost *hostInfo
-	var config configuration
+	var lastHostAt time.Time
 	for ctx.Err() == nil {
 		report := collector.sample(config)
+		if policy != nil {
+			report.ConfigurationProtocol = configurationProtocol
+		}
+		report.ReportIntervalSeconds = int64((interval-1)/time.Second) + 1
 		currentHost := collectHost()
-		if lastHost == nil || *lastHost != currentHost {
+		if lastHost == nil || *lastHost != currentHost || time.Since(lastHostAt) >= 5*time.Minute {
 			report.Host = &currentHost
 		}
 		payload, err := json.Marshal(report)
@@ -90,11 +120,24 @@ func run(ctx context.Context, collector *collector, client *reporter, interval t
 			return nil
 		}
 		if err != nil {
+			lastHost = nil
 			log.Printf("sample %s: %v", report.SampleID, err)
 		} else {
-			lastHost = &currentHost
-			if next != nil && next.Version > config.Version {
-				config = *next
+			if report.Host != nil {
+				lastHost = &currentHost
+				lastHostAt = time.Now()
+			}
+			if policy != nil && next != nil && next.Version > config.Version {
+				if err := policy.save(*next); err != nil {
+					log.Printf("could not persist collection configuration %d: %v", next.Version, err)
+				} else {
+					config = *next
+					if updated := config.interval(localInterval); updated != interval {
+						interval = updated
+						ticker.Reset(interval)
+					}
+					log.Printf("applied collection configuration %d", config.Version)
+				}
 			}
 			log.Printf("reported sample %s", report.SampleID)
 		}

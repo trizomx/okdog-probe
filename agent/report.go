@@ -33,6 +33,8 @@ type report struct {
 	NetworkTXBytesTotal         *uint64    `json:"network_tx_bytes_total"`
 	NetworkRXBytesPerSecond     *float64   `json:"network_rx_bytes_per_second"`
 	NetworkTXBytesPerSecond     *float64   `json:"network_tx_bytes_per_second"`
+	ConfigurationProtocol       int        `json:"configuration_protocol,omitempty"`
+	ReportIntervalSeconds       int64      `json:"report_interval_seconds"`
 	AppliedConfigurationVersion uint64     `json:"applied_configuration_version"`
 	Host                        *hostInfo  `json:"host,omitempty"`
 }
@@ -51,33 +53,6 @@ type diskInfo struct {
 	MountPoint string  `json:"mount_point"`
 	TotalBytes *uint64 `json:"total_bytes"`
 	UsedBytes  *uint64 `json:"used_bytes"`
-}
-
-type configuration struct {
-	Version uint64           `json:"version"`
-	Metrics map[string]*bool `json:"metrics"`
-}
-
-func (config configuration) enabled(metric string) bool {
-	enabled := config.Metrics[metric]
-	return enabled == nil || *enabled
-}
-
-func (config configuration) valid() bool {
-	if config.Version == 0 {
-		return false
-	}
-	for metric, enabled := range config.Metrics {
-		switch metric {
-		case "cpu", "load", "memory", "swap", "disk", "network", "uptime":
-			if enabled == nil {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 type reporter struct {
@@ -152,7 +127,6 @@ func (reporter *reporter) post(ctx context.Context, payload []byte) (*configurat
 		retry := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 		return nil, retry, fmt.Errorf("receiver returned HTTP %d", resp.StatusCode)
 	}
-	const maxResponseBytes = 16 * 1024
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil || len(body) > maxResponseBytes {
 		log.Print("ignored unreadable report response")
@@ -160,14 +134,21 @@ func (reporter *reporter) post(ctx context.Context, payload []byte) (*configurat
 	}
 	if body := bytes.TrimSpace(body); len(body) > 0 {
 		var response struct {
-			Configuration *configuration `json:"configuration"`
+			AgentUUID     string          `json:"agent_uuid"`
+			Configuration json.RawMessage `json:"configuration"`
 		}
-		err := json.Unmarshal(body, &response)
-		if err != nil || (response.Configuration != nil && !response.Configuration.valid()) {
-			log.Print("ignored invalid collection configuration")
+		if err := json.Unmarshal(body, &response); err != nil {
+			log.Print("ignored malformed report response")
 			return nil, false, nil
 		}
-		return response.Configuration, false, nil
+		if len(response.Configuration) != 0 && !bytes.Equal(response.Configuration, []byte("null")) {
+			config, err := decodeConfiguration(response.Configuration)
+			if err != nil || response.AgentUUID != reporter.agentUUID {
+				log.Print("ignored invalid collection configuration")
+				return nil, false, nil
+			}
+			return &config, false, nil
+		}
 	}
 	return nil, false, nil
 }
