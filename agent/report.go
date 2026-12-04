@@ -16,6 +16,12 @@ import (
 )
 
 type report struct {
+	ExtendedMetrics             bool          `json:"extended_metrics,omitempty"`
+	GPUs                        []gpuInfo     `json:"gpus,omitempty"`
+	TemperatureC                *float64      `json:"temperature_c,omitempty"`
+	ProcessCount                *uint64       `json:"process_count,omitempty"`
+	TCPConnections              *uint64       `json:"tcp_connections,omitempty"`
+	UDPConnections              *uint64       `json:"udp_connections,omitempty"`
 	SampleID                    string        `json:"sample_id"`
 	SampledAt                   time.Time     `json:"sampled_at"`
 	BootTime                    *time.Time    `json:"boot_time"`

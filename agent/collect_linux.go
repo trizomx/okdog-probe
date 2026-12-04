@@ -20,6 +20,8 @@ type collector struct {
 	lastBootTime    uint64
 	previousCPU     *cpu.TimesStat
 	previousNetwork *networkSample
+	gpuAt           time.Time
+	gpus            []gpuInfo
 }
 
 func collectHost() hostInfo {
@@ -39,6 +41,7 @@ func collectHost() hostInfo {
 
 func (c *collector) sample(config configuration) report {
 	r := report{
+		ExtendedMetrics:             true,
 		SampleID:                    newUUID(),
 		SampledAt:                   time.Now().UTC(),
 		AppliedConfigurationVersion: config.Version,
@@ -94,6 +97,25 @@ func (c *collector) sample(config configuration) report {
 		}
 	} else {
 		c.previousNetwork = nil
+	}
+	if config.enabled("gpu") {
+		if time.Since(c.gpuAt) >= 15*time.Second {
+			c.gpus = gpuMetrics()
+			c.gpuAt = time.Now()
+		}
+		r.GPUs = c.gpus
+	} else {
+		c.gpuAt = time.Time{}
+		c.gpus = nil
+	}
+	if config.enabled("temperature") {
+		r.TemperatureC = temperature()
+	}
+	if config.enabled("process") {
+		r.ProcessCount = countProcesses()
+	}
+	if config.enabled("connections") {
+		r.TCPConnections, r.UDPConnections = socketCounts()
 	}
 	return r
 }

@@ -10,7 +10,7 @@ command_path=/usr/local/bin/okdog-agent.sh
 service_name=okdog-agent
 log_path=$agent_dir/okdog-agent.log
 log_flag=$agent_dir/log-enabled
-asset_base=https://raw.githubusercontent.com/trizomx/okdog-probe/agent-v0.1.4/downloads
+asset_base=https://raw.githubusercontent.com/trizomx/okdog-probe/agent-v0.1.5/downloads
 
 fail() {
     printf '%s\n' "$*" >&2

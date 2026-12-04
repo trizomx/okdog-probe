@@ -14,10 +14,11 @@ import (
 )
 
 const (
-	configurationProtocol    = 2
-	maxConfigurationVersion  = 1<<53 - 1
-	maxRemoteIntervalSeconds = 60
-	maxResponseBytes         = 16 * 1024
+	configurationProtocol     = 2
+	configurationStoreVersion = 3
+	maxConfigurationVersion   = 1<<53 - 1
+	maxRemoteIntervalSeconds  = 60
+	maxResponseBytes          = 16 * 1024
 )
 
 type configuration struct {
@@ -49,7 +50,7 @@ func (config configuration) valid() bool {
 	}
 	for metric, enabled := range config.Metrics {
 		switch metric {
-		case "cpu", "load", "memory", "swap", "disk", "network", "uptime":
+		case "cpu", "load", "memory", "swap", "disk", "network", "uptime", "gpu", "temperature", "process", "connections":
 			if enabled == nil {
 				return false
 			}
@@ -80,8 +81,9 @@ type policyStore struct {
 }
 
 type storedConfiguration struct {
-	Binding       string          `json:"binding"`
-	Configuration json.RawMessage `json:"configuration"`
+	StorageVersion int             `json:"storage_version,omitempty"`
+	Binding        string          `json:"binding"`
+	Configuration  json.RawMessage `json:"configuration"`
 }
 
 func openPolicyStore(uuidPath, endpoint, uuid string) (*policyStore, error) {
@@ -121,7 +123,12 @@ func (store *policyStore) load() (configuration, error) {
 		// A local endpoint or UUID change must not carry the old site's policy across.
 		return configuration{}, nil
 	}
-	return decodeConfiguration(saved.Configuration)
+	config, err := decodeConfiguration(saved.Configuration)
+	if err == nil && saved.StorageVersion < configurationStoreVersion {
+		// Re-fetch the current policy after an upgrade, including fields the old binary could not apply.
+		config.Version = 0
+	}
+	return config, err
 }
 
 func (store *policyStore) save(config configuration) error {
@@ -132,7 +139,7 @@ func (store *policyStore) save(config configuration) error {
 	if err != nil {
 		return err
 	}
-	return writePrivateJSON(store.path, storedConfiguration{store.binding, configJSON})
+	return writePrivateJSON(store.path, storedConfiguration{StorageVersion: configurationStoreVersion, Binding: store.binding, Configuration: configJSON})
 }
 
 func writePrivateJSON(path string, value any) error {
